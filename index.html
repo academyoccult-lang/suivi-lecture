@@ -127,6 +127,11 @@ h1{font-family:var(--title);font-size:clamp(19px,1.5vw + 10px,26px);font-weight:
 .banner{display:flex;align-items:center;gap:14px;justify-content:space-between;flex-wrap:wrap;
   margin-bottom:var(--gap)}
 .banner p{margin:0;font-size:13px;color:var(--text-soft);flex:1 1 200px}
+.banner.alerte{border-color:rgba(192,95,57,.38);
+  background:linear-gradient(180deg,#fff8f4,#fdf3ec)}
+.banner.alerte p{color:var(--text)}
+.nav.sync{font-size:12px;color:var(--text-mut)}
+.nav.sync .dot{margin-left:3px}
 
 /* ---------- chiffres clés ---------- */
 .kpis{display:grid;gap:var(--gap);margin-bottom:var(--gap);
@@ -578,7 +583,12 @@ async function pull(){
   }catch(e){
     const cached = localStorage.getItem(LS_CACHE);
     if(cached){ try{ absorb(JSON.parse(cached)); }catch(_){} }
-    setStatus("err", e.message);
+    const m = String(e && e.message || e || "");
+    /* Au chargement il n'y a pas de clic : Chrome bloque la fenêtre de
+       consentement Google (popup_failed_to_open) et la synchro échoue sans
+       bruit. On le dit, au lieu d'afficher des données périmées. */
+    const besoinConnexion = /popup|consent|interaction|token|401|403|invalid|denied/i.test(m);
+    setStatus(besoinConnexion ? "auth" : "err", m);
   }
 }
 
@@ -1240,6 +1250,23 @@ function vSetup(){
 
 /* ---------------- shell ---------------- */
 
+/** Ce que l'app affiche quand elle n'a pas pu se mettre à jour. */
+function bandeauSync(){
+  const quand = S.syncedAt ? " Affichage de l'état du " + esc(fmtSync(S.syncedAt)) + "." : "";
+  if(status === "auth")
+    return '<div class="card pad banner alerte">'+
+      '<p><b>Données non synchronisées.</b> La connexion Google doit être '+
+      'réautorisée.'+quand+'</p>'+
+      '<button class="btn" data-reconnect>Se reconnecter</button></div>';
+  if(status === "err")
+    return '<div class="card pad banner alerte">'+
+      '<p><b>Synchronisation impossible.</b> '+esc(statusMsg||"")+quand+'</p>'+
+      '<button class="btn ghost" data-sync>Réessayer</button></div>';
+  return '';
+}
+
+
+
 function render(){
   const t = totals();
   const navBtn = (id,ic,lab) => '<button class="nav'+(view===id?" on":"")+'" data-go="'+id+'">'+
@@ -1258,11 +1285,16 @@ function render(){
      '<div class="stat">'+svg(I.page,16)+'<span><b>'+fmt(S.books.filter(b=>b.type==="Magazine").length)+'</b> magazines</span></div>'+
      '<div class="stat">'+svg(I.mark,16)+'<span><b>'+fmt(S.wishlist.length)+'</b> titres à lire</span></div>'+
      '<div class="side-foot">'+
-       '<div class="sync"><span class="dot '+(status==="ok"?"ok":status==="err"?"err":status==="busy"?"busy":"")+'"></span>'+
-       '<span>'+(status==="busy"?"Synchronisation…":status==="err"?esc(statusMsg||"Hors ligne"):"Synchronisé")+'</span></div>'+
+       '<button class="nav sync" data-sync title="Synchroniser maintenant">'+
+       '<span class="dot '+(status==="ok"?"ok":status==="busy"?"busy":status==="idle"?"":"err")+'"></span>'+
+       '<span>'+(status==="busy" ? "Synchronisation…"
+                : status==="auth" ? "Reconnexion requise"
+                : status==="err"  ? "Hors ligne"
+                : S.syncedAt      ? "À jour · "+esc(fmtSync(S.syncedAt).slice(-5))
+                                  : "Synchroniser")+'</span></button>'+
        '<button class="nav" data-act="settings">'+svg(I.gear,16)+'<span>Réglages</span></button>'+
      '</div></aside>'+
-   '<main class="main">'+body+'</main></div>';
+   '<main class="main">'+bandeauSync()+body+'</main></div>';
 
   $("#root").innerHTML = html + (modal || "");
   const f = $("#url-input"); if(f && document.activeElement!==f) f.value = f.value;
@@ -1301,6 +1333,15 @@ document.addEventListener("click", async ev => {
      && !ev.target.closest("[data-save],[data-del],[data-start],[data-find-cover],[data-save-cid],[data-recover],[data-export]")){
     /* clic à l'intérieur : ne ferme pas */
   }
+
+  if(el("[data-reconnect]")){
+    const b = el("[data-reconnect]");
+    b.disabled = true; b.textContent = "Connexion…";
+    try{ accessToken = null; tokenExp = 0; await getToken(true); await pull(); }
+    catch(e){ toast("Connexion refusée : "+e.message); render(); }
+    return;
+  }
+  if(el("[data-sync]")){ await pull(); return; }
 
   const md = el("[data-mode]");
   if(md){ shelfMode = md.dataset.mode === "shelf";
